@@ -1,4 +1,5 @@
 import '@/app/globals.css'
+import { Toaster } from '@/components/ui/toaster'
 
 export const metadata = {
   title: 'Text Processor',
@@ -27,7 +28,9 @@ export default function RootLayout({
           content={process.env.NEXT_PUBLIC_LANGUAGE_DETECTOR_TOKEN}
         />
       </head>
-      <body suppressHydrationWarning={true}>{children}</body>
+      <body suppressHydrationWarning={true}>{children}
+        <Toaster />
+      </body>
     </html>
   )
 }

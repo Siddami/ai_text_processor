@@ -11,6 +11,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Message} from '@/types';
 import { languages } from '@/lib/constants';
 import { formatLanguageCode, formatConfidence } from '@/lib/helpers';
+import { downloadToast, dismissDownloadToast } from '@/lib/download-toast';
 
 const TextProcessor = () => {
   const [messages, setMessages] = useState<(Message & { selectedLanguage: string })[]>([]);
@@ -18,8 +19,9 @@ const TextProcessor = () => {
   const [error, setError] = useState<string | null>(null);
 
   const handleError = (message: string) => {
+    dismissDownloadToast();
     setError(message);
-    setTimeout(() => setError(null), 4000);
+    setTimeout(() => setError(null), 6000);
   };
 
   const handleSend = async () => {
@@ -27,7 +29,10 @@ const TextProcessor = () => {
     setError(null);
 
     try {
-      const { detectedLanguage, confidence } = await detectLanguage(inputText);
+      const { detectedLanguage, confidence } = await detectLanguage(
+        inputText,
+        downloadToast('Language detection')
+      );
       
       const newMessage: Message & { selectedLanguage: string } = {
         id: Date.now().toString(),
@@ -44,7 +49,7 @@ const TextProcessor = () => {
       setMessages(prev => [...prev, newMessage]);
       setInputText('');
     } catch (err) {
-      handleError('Failed to process message. Please try again.');
+      handleError(err instanceof Error ? err.message : 'Failed to process message.');
       console.error('Error processing message:', err);
     }
   };
@@ -66,7 +71,10 @@ const TextProcessor = () => {
       const messageToUpdate = messages.find(m => m.id === messageId);
       if (!messageToUpdate) return;
 
-      const summary = await summarizeText(messageToUpdate.text);
+      const summary = await summarizeText(
+        messageToUpdate.text,
+        downloadToast('Summarizer')
+      );
 
       setMessages(prev => prev.map(message => 
         message.id === messageId 
@@ -82,7 +90,7 @@ const TextProcessor = () => {
           : message
       ));
     } catch (err) {
-      handleError('Failed to summarize text. Please try again.');
+      handleError(err instanceof Error ? err.message : 'Failed to summarize text.');
       console.error('Error summarizing text:', err);
       
       setMessages(prev => prev.map(message => 
@@ -137,7 +145,8 @@ const TextProcessor = () => {
       const translation = await translateText(
         messageToUpdate.text,
         messageToUpdate.selectedLanguage, // Use message-specific selected language
-        messageToUpdate.detectedLanguage
+        messageToUpdate.detectedLanguage,
+        downloadToast('Translator')
       );
 
       setMessages(prev => prev.map(message => 

@@ -1,155 +1,103 @@
-import { AI, Translator } from '../types';
-declare global {
-  interface Window {
-    ai: AI;
+// Chrome's built-in AI APIs: https://developer.chrome.com/docs/ai/built-in-apis
+
+const UNSUPPORTED =
+  'needs a recent version of Chrome on a supported device.';
+
+type OnProgress = (percent: number) => void;
+
+// Reports progress only when Chrome still has to download the model
+const createMonitor = (status: Availability, onProgress?: OnProgress) =>
+  (m: CreateMonitor) => {
+    if (status === 'available') return;
+    onProgress?.(0);
+    m.addEventListener('downloadprogress', (e) => {
+      onProgress?.(Math.round(e.loaded * 100));
+    });
+  };
+
+export async function detectLanguage(
+  text: string,
+  onProgress?: OnProgress
+): Promise<{ detectedLanguage: string; confidence: number }> {
+  if (!('LanguageDetector' in self)) {
+    throw new Error(`Language detection ${UNSUPPORTED}`);
   }
+  const status = await LanguageDetector.availability();
+  if (status === 'unavailable') {
+    throw new Error('Language detection is not available on this device.');
+  }
+
+  const detector = await LanguageDetector.create({
+    monitor: createMonitor(status, onProgress),
+  });
+  const [best] = await detector.detect(text);
+  detector.destroy();
+
+  // "und" means Chrome could not tell which language it is
+  if (!best?.detectedLanguage || best.detectedLanguage === 'und') {
+    throw new Error('Could not detect the language. Try a longer sentence.');
+  }
+
+  return {
+    detectedLanguage: best.detectedLanguage,
+    confidence: best.confidence ?? 0,
+  };
 }
 
 export async function translateText(
   text: string,
   targetLanguage: string,
-  sourceLanguage: string
+  sourceLanguage: string,
+  onProgress?: OnProgress
 ): Promise<string> {
-  if (!('ai' in window) || !('translator' in window.ai)) {
-    throw new Error(
-      "Chrome AI Translator API is not supported. Please ensure you're using Chrome and have the Translation API enabled."
-    );
+  if (!('Translator' in self)) {
+    throw new Error(`Translation ${UNSUPPORTED}`);
+  }
+  if (sourceLanguage === targetLanguage) {
+    throw new Error('The text is already in that language. Pick another one.');
   }
 
-  try {
-    const translatorCapabilities = await window.ai.translator.capabilities();
-    const availability = await translatorCapabilities.languagePairAvailable?.(sourceLanguage, targetLanguage);
-    
-    console.log(`Translation availability status: ${availability}`);
-    console.log(`Attempting translation from ${sourceLanguage} to ${targetLanguage}`);
-
-    if (availability === 'no') {
-      throw new Error(
-        `Translation from ${sourceLanguage} to ${targetLanguage} is not supported. ` +
-        'Please verify that these languages are supported in Chrome.'
-      );
-    }
-
-    let translator: Translator;
-    try {
-      translator = await window.ai.translator.create({
-        sourceLanguage,
-        targetLanguage,
-        monitor: (m) => {
-          m.addEventListener('downloadprogress', (e) => {
-            console.log(`Downloaded ${e.loaded} of ${e.total} bytes.`);
-          });
-        },
-      });
-    } catch (createError) {
-      if (createError instanceof Error && createError.name === 'NotSupportedError') {
-        throw new Error(
-          `Unable to translate between ${sourceLanguage} and ${targetLanguage}. Please verify that:\n` +
-          '1. At least one of these languages is set as preferred in Chrome settings\n' +
-          '2. You have an active internet connection\n' +
-          '3. You are using Chrome with the Translation API enabled'
-        );
-      }
-      throw createError;
-    }
-
-    const result = await translator.translate(text);
-    
-    if (typeof result === 'object' && 'translation' in result) {
-      return result.translation;
-    } else if (typeof result === 'string') {
-      return result;
-    }
-    
-    throw new Error("Unexpected response format from translator");
-  } catch (error) {
-    console.error('Translation error:', error);
-    if (error instanceof Error) {
-      throw error;
-    }
-    throw new Error('Failed to translate text');
+  const options = { sourceLanguage, targetLanguage };
+  const status = await Translator.availability(options);
+  if (status === 'unavailable') {
+    throw new Error('Chrome cannot translate between these two languages.');
   }
+
+  const translator = await Translator.create({
+    ...options,
+    monitor: createMonitor(status, onProgress),
+  });
+  const translation = await translator.translate(text);
+  translator.destroy();
+  return translation;
 }
 
-export async function detectLanguage(text: string): Promise<{ 
-  detectedLanguage: string; 
-  confidence: number 
-}> {
-  if (!('ai' in window) || !('languageDetector' in window.ai)) {
-    throw new Error("Language detection API is not available");
+export async function summarizeText(
+  text: string,
+  onProgress?: OnProgress
+): Promise<string> {
+  if (!('Summarizer' in self)) {
+    throw new Error(`Summarization ${UNSUPPORTED}`);
   }
 
-  try {
-    const capabilities = await window.ai.languageDetector.capabilities();
-    if (capabilities.available === 'no') {
-      throw new Error("Language detection is not available on this system");
-    }
-
-    const detector = await window.ai.languageDetector.create({
-      monitor(m) {
-        m.addEventListener('downloadprogress', (e) => {
-          console.log(`Language model download progress: ${e.loaded}/${e.total} bytes`);
-        });
-      },
-    });
-
-    const result = await detector.detect(text);
-    console.log('Language detection result:', result);
-
-    if (Array.isArray(result)) {
-      const bestPrediction = result.reduce((prev, current) => 
-        current.confidence > prev.confidence ? current : prev
-      );
-
-      return {
-        detectedLanguage: bestPrediction.detectedLanguage,
-        confidence: bestPrediction.confidence
-      };
-    }
-    
-    throw new Error("Unexpected response format from language detector");
-  } catch (error) {
-    console.error('Language detection error:', error);
-    throw new Error('Failed to detect language');
-  }
-}
-
-export async function summarizeText(text: string): Promise<string> {
-  if (!('ai' in window) || !('summarizer' in window.ai)) {
-    throw new Error("Summarization API is not available");
+  // availability() and create() must receive the same options
+  const options: SummarizerCreateCoreOptions = {
+    type: 'key-points',
+    format: 'plain-text',
+    length: 'short',
+    expectedInputLanguages: ['en'],
+    outputLanguage: 'en',
+  };
+  const status = await Summarizer.availability(options);
+  if (status === 'unavailable') {
+    throw new Error('Summarization is not available on this device.');
   }
 
-  try {
-    const capabilities = await window.ai.summarizer.capabilities();
-    if (capabilities.available === 'no') {
-      throw new Error("Summarization is not available on this system");
-    }
-
-    const summarizer = await window.ai.summarizer.create({
-      monitor(m) {
-        m.addEventListener('downloadprogress', (e) => {
-          console.log(`Summarization model download progress: ${e.loaded}/${e.total} bytes`);
-        });
-      },
-    });
-
-    const result = await summarizer.summarize(text);
-
-    if (result) {
-      if (typeof result === 'string') {
-        return result;
-      }
-      if (Array.isArray(result)) {
-        return result.join('\n'); // Handle array before object
-      }
-      if (typeof result === 'object' && 'summary' in result && typeof result.summary === 'string') {
-        return result.summary;
-      }
-    }
-    
-    throw new Error("Unexpected response format from summarizer");
-  } catch (error) {
-    console.error('Summarization error:', error);
-    throw new Error('Failed to summarize text');
-  }
+  const summarizer = await Summarizer.create({
+    ...options,
+    monitor: createMonitor(status, onProgress),
+  });
+  const summary = await summarizer.summarize(text);
+  summarizer.destroy();
+  return summary;
 }
